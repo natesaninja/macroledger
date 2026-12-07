@@ -1,0 +1,16 @@
+# Groups automatically generated GitHub Release notes by pull request label.
+# Order is precedence: a pull request lands in the first matching category.
+# "*" is the catch-all for anything that did not match Features or Fixes.
+changelog:
+  categories:
+    - title: Features
+      labels:
+        - enhancement
+        - feature
+    - title: Fixes
+      labels:
+        - bug
+        - fix
+    - title: Other
+      labels:
+        - "*"
