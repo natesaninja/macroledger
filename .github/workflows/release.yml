@@ -1,0 +1,95 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+
+# contents: write creates the tag and the Release with the built-in
+# GITHUB_TOKEN. generate_release_notes lists merged pull requests and any
+# issues they mention. An explicit permissions block sets every other scope
+# to none, so those reads have to be named or note generation returns 403.
+permissions:
+  contents: write
+  pull-requests: read
+  issues: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read version
+        id: version
+        run: |
+          set -euo pipefail
+          # Canonical version: the status-bar badge in index.html.
+          # It is shown as v39; the version is 39 and the Release is named v39.
+          badge=$(sed -n 's/.*id="app-version"[^>]*>[[:space:]]*\([^<]*\)[[:space:]]*<.*/\1/p' index.html | head -n1)
+          badge=${badge//[[:space:]]/}
+          if [ -z "$badge" ]; then
+            echo "Could not read the app version from index.html #app-version" >&2
+            exit 1
+          fi
+          version=$badge
+          case $version in
+            [vV]*) version=${version:1} ;;
+          esac
+          if [ -z "$version" ]; then
+            echo "Version badge '$badge' is only a v prefix" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v${version}" >> "$GITHUB_OUTPUT"
+          echo "Version ${version} (badge ${badge}), tag v${version}"
+
+      - name: Publish release if the tag is new
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Idempotent: an existing tag means this version was already released.
+          # Succeed without publishing another release.
+          set +e
+          ref=$(gh api \
+            -H "Accept: application/vnd.github+json" \
+            "/repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" \
+            --jq .ref 2>&1)
+          code=$?
+          set -e
+          if [ "$code" -eq 0 ]; then
+            echo "Tag ${TAG} already exists. Version ${VERSION} did not change; no release."
+            exit 0
+          fi
+          if ! printf '%s\n' "$ref" | grep -Eqi 'not found|HTTP 404|404 Not Found'; then
+            echo "Could not check whether tag ${TAG} exists:" >&2
+            printf '%s\n' "$ref" >&2
+            exit 1
+          fi
+
+          set +e
+          body=$(gh api \
+            --method POST \
+            -H "Accept: application/vnd.github+json" \
+            "/repos/${GITHUB_REPOSITORY}/releases" \
+            -f "tag_name=${TAG}" \
+            -f "target_commitish=${GITHUB_SHA}" \
+            -f "name=${TAG}" \
+            -F "generate_release_notes=true" 2>&1)
+          code=$?
+          set -e
+          if [ "$code" -eq 0 ]; then
+            echo "Published GitHub Release ${TAG}"
+            exit 0
+          fi
+          if printf '%s\n' "$body" | grep -Eqi 'already_exists|already exists'; then
+            echo "Release ${TAG} already exists; nothing to do."
+            exit 0
+          fi
+          echo "Failed to publish GitHub Release ${TAG}:" >&2
+          printf '%s\n' "$body" >&2
+          exit 1
